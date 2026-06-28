@@ -6,6 +6,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Verdict.SharedKernel\Verdict.SharedKernel.csproj" />
+    <ProjectReference Include="..\Verdict.Modules.AccessModel\Verdict.Modules.AccessModel.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Verdict.UnitTests" />
   </ItemGroup>
 
 </Project>
