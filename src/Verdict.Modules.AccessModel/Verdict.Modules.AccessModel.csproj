@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Verdict.Modules.AccessModel</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Verdict.SharedKernel\Verdict.SharedKernel.csproj" />
+  </ItemGroup>
+
+</Project>
