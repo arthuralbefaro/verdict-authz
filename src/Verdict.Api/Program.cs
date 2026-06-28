@@ -2,10 +2,12 @@ using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Scalar.AspNetCore;
 using Verdict.Api.HealthChecks;
+using Verdict.Api.Multitenancy;
 using Verdict.Modules.AccessModel;
 using Verdict.Modules.Audit;
 using Verdict.Modules.Decision;
 using Verdict.Modules.Tenancy;
+using Verdict.SharedKernel;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -14,9 +16,12 @@ var connectionString = builder.Configuration.GetConnectionString("Verdict")
 
 builder.Services.AddOpenApi();
 
+builder.Services.AddScoped<ScopedTenantContext>();
+builder.Services.AddScoped<ITenantContext>(serviceProvider => serviceProvider.GetRequiredService<ScopedTenantContext>());
+
 builder.Services
     .AddTenancyModule(connectionString)
-    .AddAccessModelModule()
+    .AddAccessModelModule(connectionString)
     .AddDecisionModule()
     .AddAuditModule();
 
@@ -32,7 +37,10 @@ if (app.Environment.IsDevelopment())
     app.MapScalarApiReference();
 
     await app.Services.ApplyTenancyMigrationsAsync();
+    await app.Services.ApplyAccessModelMigrationsAsync();
 }
+
+app.UseMiddleware<TenantResolutionMiddleware>();
 
 app.MapHealthChecks("/health");
 app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = registration => registration.Tags.Contains("live") });

@@ -17,4 +17,8 @@
     <ProjectReference Include="..\Verdict.Modules.Audit\Verdict.Modules.Audit.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Verdict.IntegrationTests" />
+  </ItemGroup>
+
 </Project>
