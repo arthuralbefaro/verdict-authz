@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <RootNamespace>Verdict.Api</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Scalar.AspNetCore" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Verdict.SharedKernel\Verdict.SharedKernel.csproj" />
+    <ProjectReference Include="..\Verdict.Modules.Tenancy\Verdict.Modules.Tenancy.csproj" />
+    <ProjectReference Include="..\Verdict.Modules.AccessModel\Verdict.Modules.AccessModel.csproj" />
+    <ProjectReference Include="..\Verdict.Modules.Decision\Verdict.Modules.Decision.csproj" />
+    <ProjectReference Include="..\Verdict.Modules.Audit\Verdict.Modules.Audit.csproj" />
+  </ItemGroup>
+
+</Project>
