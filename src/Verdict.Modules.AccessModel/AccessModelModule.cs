@@ -24,7 +24,7 @@ public static class AccessModelModule
                 serviceProvider.GetRequiredService<TenantGucConnectionInterceptor>());
         });
 
-        services.AddScoped<ISubjectPermissionReader, SubjectPermissionReader>();
+        services.AddScoped<ISubjectAccessReader, SubjectAccessReader>();
         services.AddScoped<IReadinessProbe, AccessModelReadinessProbe>();
 
         return services;

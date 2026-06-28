@@ -2,9 +2,9 @@ using Verdict.SharedKernel;
 
 namespace Verdict.Modules.AccessModel.Contracts;
 
-public interface ISubjectPermissionReader
+public interface ISubjectAccessReader
 {
-    Task<IReadOnlySet<PermissionDescriptor>> GetPermissionsAsync(
+    Task<SubjectAccess> GetSubjectAccessAsync(
         TenantId tenant,
         SubjectId subject,
         CancellationToken cancellationToken = default);
