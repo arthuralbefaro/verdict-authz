@@ -9,7 +9,7 @@ internal sealed class TenancyDbContextFactory : IDesignTimeDbContextFactory<Tena
     {
         var connectionString =
             Environment.GetEnvironmentVariable("VERDICT_DESIGNTIME_CONNECTION")
-            ?? "Host=localhost;Port=5433;Database=verdict;Username=verdict;Password=verdict";
+            ?? "Host=localhost;Port=5433;Database=verdict;Username=verdict_app;Password=verdict_app";
 
         var options = new DbContextOptionsBuilder<TenancyDbContext>()
             .UseNpgsql(connectionString, npgsql =>
