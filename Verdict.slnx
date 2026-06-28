@@ -1,0 +1,10 @@
+<Solution>
+  <Project Path="src/Verdict.Api/Verdict.Api.csproj" />
+  <Project Path="src/Verdict.Modules.AccessModel/Verdict.Modules.AccessModel.csproj" />
+  <Project Path="src/Verdict.Modules.Audit/Verdict.Modules.Audit.csproj" />
+  <Project Path="src/Verdict.Modules.Decision/Verdict.Modules.Decision.csproj" />
+  <Project Path="src/Verdict.Modules.Tenancy/Verdict.Modules.Tenancy.csproj" />
+  <Project Path="src/Verdict.SharedKernel/Verdict.SharedKernel.csproj" />
+  <Project Path="tests/Verdict.IntegrationTests/Verdict.IntegrationTests.csproj" />
+  <Project Path="tests/Verdict.UnitTests/Verdict.UnitTests.csproj" />
+</Solution>
