@@ -2,7 +2,7 @@
 
 Multi-tenant authorization service in C#/.NET. It answers one question — "can this subject perform this action on this resource, in this tenant?" — with a deterministic, explainable decision, and records every decision in an append-only, tamper-evident audit log.
 
-This is a portfolio project built in phases. The foundation (Phase 0) and the RBAC domain with database-enforced multi-tenant isolation (Phase 1) are in place. The decision engine and the immutable audit chain come next — see [Roadmap](#roadmap).
+This is a portfolio project built in phases. The foundation (Phase 0), the RBAC domain with database-enforced multi-tenant isolation (Phase 1), and the deterministic decision engine (Phase 2) are in place. The immutable audit chain comes next — see [Roadmap](#roadmap).
 
 ## What it is
 
@@ -69,7 +69,7 @@ src/
   Verdict.SharedKernel      TenantId, SubjectId, Result, ITenantContext, IReadinessProbe
   Verdict.Modules.Tenancy   Tenant, DbContext, migration
   Verdict.Modules.AccessModel   roles, permissions, assignments; tenant isolation
-  Verdict.Modules.Decision      skeleton (decision engine later)
+  Verdict.Modules.Decision      deterministic, explainable decision engine
   Verdict.Modules.Audit         skeleton (immutable audit log later)
 tests/
   Verdict.UnitTests
@@ -78,7 +78,7 @@ tests/
 
 ## Access model and tenant isolation
 
-The AccessModel module holds a small RBAC model — roles, permissions, role-permission links, and subject-to-role assignments — all scoped by tenant. A subject is just an external identifier inside a tenant; there is no user management here. The module exposes one public contract, `ISubjectPermissionReader`, which the decision engine will consume in Phase 2.
+The AccessModel module holds a small RBAC model — roles, permissions, role-permission links, and subject-to-role assignments — all scoped by tenant. A subject is just an external identifier inside a tenant; there is no user management here. The module exposes one public contract, `ISubjectAccessReader`, which the decision engine consumes.
 
 Tenant isolation is enforced in depth, and the strongest layer lives in the database:
 
@@ -88,6 +88,22 @@ Tenant isolation is enforced in depth, and the strongest layer lives in the data
 - PostgreSQL row-level security is the backstop. Every AccessModel table runs `FORCE ROW LEVEL SECURITY` with a policy keyed off a per-connection setting (`verdict.tenant_id`) that is set on each connection open. Isolation therefore holds even for raw SQL or an EF query with its filters ignored.
 
 Row-level security only bites when the application connects as a non-superuser role — superusers and `BYPASSRLS` roles skip it, and `FORCE` is what makes it apply to the table owner. So the app connects as a dedicated non-superuser role, `verdict_app`, provisioned by a database init script; both migrations and runtime use it. The integration tests prove this adversarially: one tenant trying to read another's rows through raw SQL or `IgnoreQueryFilters`, or to write across tenants, all fail.
+
+## Decision engine
+
+The Decision module answers `(subject, action, resourceType)` within a tenant with an allow or deny plus a reason. Two properties matter more than the answer itself, and the tests exist to hold them.
+
+Determinism: the evaluation core is a pure function of the request and the subject's access — no clock, identity, or randomness reaches the judgment. Those live only in the response envelope (`decisionId`, `decidedAt`). Queries that feed a decision are explicitly ordered, and the core works over a set, so iteration order cannot change the outcome.
+
+Explainability: every decision, allow or deny, carries a reason from a closed enum.
+
+- `AllowedByRole` — a role assigned to the subject grants the requested permission.
+- `DeniedNoAssignment` — the subject has no role assignment in the tenant.
+- `DeniedNoMatchingPermission` — the subject is assigned roles, but none grant the request.
+
+The precedence is total: a matching permission allows; otherwise the absence of any assignment is reported before the absence of a matching permission. Default deny is the fallthrough — anything not explicitly allowed is denied.
+
+The endpoint is `POST /v1/decisions`. The tenant comes only from the `X-Tenant-Id` header (a missing or invalid tenant is a 400, never an allow); the body carries `subject`, `action`, `resourceType`, and an optional `resourceId` reserved for Phase 4 and unused in the decision. The response is `{ allowed, reason, decisionId, decidedAt }` — deliberately the shape of the future audit record, so that persisting it and chaining a hash is Phase 3's job.
 
 ## Running locally
 
@@ -103,6 +119,7 @@ In Development the host applies migrations on startup. Once it is running:
 - Scalar API reference: http://localhost:5080/scalar
 - OpenAPI document: http://localhost:5080/openapi/v1.json
 - Health: http://localhost:5080/health, plus `/health/live` and `/health/ready`
+- Decisions: `POST http://localhost:5080/v1/decisions` with an `X-Tenant-Id` header
 
 The connection string is under `ConnectionStrings:Verdict` in `src/Verdict.Api/appsettings.json` and can be overridden with the `ConnectionStrings__Verdict` environment variable. `docker compose` provisions the non-superuser `verdict_app` role through an init script, and the app connects as that role so row-level security applies.
 
@@ -112,7 +129,7 @@ The connection string is under `ConnectionStrings:Verdict` in `src/Verdict.Api/a
 dotnet test
 ```
 
-Unit tests cover pure domain primitives. Integration tests start a throwaway PostgreSQL with Testcontainers, apply the migrations, round-trip a tenant, exercise `/health` end to end through the real host with `WebApplicationFactory`, and prove tenant isolation adversarially against a real database. They depend only on a running Docker daemon, not on `docker compose`.
+Unit tests cover pure domain primitives and the decision core. Integration tests start a throwaway PostgreSQL with Testcontainers, apply the migrations, round-trip a tenant, exercise `/health` end to end through the real host with `WebApplicationFactory`, prove tenant isolation adversarially, and drive the decision endpoint — including determinism across repeated calls and tenant isolation when a single pooled connection is reused. They depend only on a running Docker daemon, not on `docker compose`.
 
 ## Database and migrations
 
@@ -132,8 +149,8 @@ Built in phases, and meant to stop at a publishable point once RBAC and the immu
 
 - Phase 0 — Foundation (done): modular skeleton, Postgres and the first migration, health and OpenAPI, a Testcontainers integration test, CI.
 - Phase 1 — Tenancy and RBAC domain (done): roles, permissions, and assignments, with tenant isolation enforced in depth and backstopped by Postgres row-level security.
-- Phase 2 — Deterministic, explainable decision engine behind `POST /v1/decisions` (current). Default deny, stable reason codes.
-- Phase 3 — Append-only, hash-chained audit log with database-enforced immutability; decision and record written together.
+- Phase 2 — Decision engine (done): deterministic, explainable allow/deny behind `POST /v1/decisions`, default deny, a closed set of reason codes.
+- Phase 3 — Append-only, hash-chained audit log with database-enforced immutability; decision and record written together (current).
 - Phase 4 — A fixed, typed set of ABAC conditions (no DSL) and revocation.
 - Phase 5 — Test hardening and a written case study.
 
