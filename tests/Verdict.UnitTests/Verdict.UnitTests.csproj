@@ -17,6 +17,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Verdict.SharedKernel\Verdict.SharedKernel.csproj" />
     <ProjectReference Include="..\..\src\Verdict.Modules.AccessModel\Verdict.Modules.AccessModel.csproj" />
+    <ProjectReference Include="..\..\src\Verdict.Modules.Decision\Verdict.Modules.Decision.csproj" />
   </ItemGroup>
 
 </Project>
