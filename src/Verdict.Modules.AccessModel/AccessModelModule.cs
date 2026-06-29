@@ -25,6 +25,7 @@ public static class AccessModelModule
         });
 
         services.AddScoped<ISubjectAccessReader, SubjectAccessReader>();
+        services.AddScoped<IAssignmentRevoker, AssignmentRevoker>();
         services.AddScoped<IReadinessProbe, AccessModelReadinessProbe>();
 
         return services;
