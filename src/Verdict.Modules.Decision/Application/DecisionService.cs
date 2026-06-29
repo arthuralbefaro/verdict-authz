@@ -1,4 +1,5 @@
 using Verdict.Modules.AccessModel.Contracts;
+using Verdict.Modules.Audit.Contracts;
 using Verdict.Modules.Decision.Contracts;
 using Verdict.Modules.Decision.Domain;
 using Verdict.SharedKernel;
@@ -8,8 +9,13 @@ namespace Verdict.Modules.Decision.Application;
 internal sealed class DecisionService : IDecisionService
 {
     private readonly ISubjectAccessReader _accessReader;
+    private readonly IDecisionAuditWriter _auditWriter;
 
-    public DecisionService(ISubjectAccessReader accessReader) => _accessReader = accessReader;
+    public DecisionService(ISubjectAccessReader accessReader, IDecisionAuditWriter auditWriter)
+    {
+        _accessReader = accessReader;
+        _auditWriter = auditWriter;
+    }
 
     public async Task<DecisionResult> DecideAsync(
         TenantId tenant,
@@ -24,6 +30,21 @@ internal sealed class DecisionService : IDecisionService
             new RequestedAccess(request.Action, request.ResourceType),
             subjectAccess);
 
-        return new DecisionResult(outcome.Allowed, outcome.Reason, Guid.NewGuid(), DateTimeOffset.UtcNow);
+        var decisionId = Guid.NewGuid();
+        var decidedAt = DateTimeOffset.UtcNow;
+
+        var entry = new DecisionAuditEntry(
+            tenant,
+            request.Subject,
+            request.Action,
+            request.ResourceType,
+            outcome.Allowed,
+            outcome.Reason.ToString(),
+            decisionId,
+            decidedAt);
+
+        await _auditWriter.RecordAsync(entry, cancellationToken);
+
+        return new DecisionResult(outcome.Allowed, outcome.Reason, decisionId, decidedAt);
     }
 }

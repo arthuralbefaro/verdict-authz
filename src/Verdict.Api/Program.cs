@@ -27,8 +27,8 @@ builder.Services.AddScoped<ITenantContext>(serviceProvider => serviceProvider.Ge
 builder.Services
     .AddTenancyModule(connectionString)
     .AddAccessModelModule(connectionString)
-    .AddDecisionModule()
-    .AddAuditModule();
+    .AddAuditModule(connectionString)
+    .AddDecisionModule();
 
 builder.Services.AddHealthChecks()
     .AddCheck("self", () => HealthCheckResult.Healthy(), tags: ["live"])
