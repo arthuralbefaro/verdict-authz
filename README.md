@@ -1,35 +1,36 @@
 # Verdict
 
-Multi-tenant authorization service in C#/.NET. It answers one question — "can this subject perform this action on this resource, in this tenant?" — with a deterministic, explainable decision, and records every decision in an append-only, immutable audit log.
+A multi-tenant authorization service that answers one question — *can this subject perform this action on this resource, in this tenant?* — with a deterministic, explainable decision, and records every decision in an append-only audit log that the database itself keeps immutable.
 
-This is a portfolio project built in phases, now at its intended publication point. The foundation (Phase 0), the RBAC domain with database-enforced multi-tenant isolation (Phase 1), the deterministic decision engine (Phase 2), the append-only audit log (Phase 3), and revocation (Phase 4) are all in place. ABAC is a documented, optional extension — see [Roadmap](#roadmap).
+Verdict is a Policy Decision Point (PDP): callers ask, it decides and remembers. It does not authenticate anyone — identities arrive already resolved. That boundary is deliberate, and it's what keeps the project focused on the parts of authorization that are actually hard.
 
-## What it is
+## What it demonstrates
 
-Authorization is easy to get almost right and hard to make trustworthy. Verdict focuses on the trustworthy part. The invariants it exists to prove, each landing in its own phase:
+Authorization looks like a lookup table until you take the guarantees seriously:
 
-- Every decision, allow or deny, produces exactly one immutable record — the decision and the record are the same write.
-- Tenant isolation: no query crosses tenants.
-- Determinism: the same input and the same configuration always produce the same decision and the same reason.
-- Default deny.
-- The audit log is append-only and immutable: `UPDATE` and `DELETE` are blocked at the database level.
-- Revocation takes effect on future decisions.
+- A decision must be the same every time for the same input — no hidden nondeterminism, and a stable reason attached to every allow and deny.
+- Tenant A must never see, touch, or be influenced by tenant B — and that has to hold for reads, writes, raw SQL, and revocation, not just the happy path.
+- Every decision must be auditable after the fact, and the audit record must survive even the application that wrote it.
 
-Together these close the RBAC lifecycle: a tenant's roles, permissions, and assignments define access; a request is decided against them and recorded; and an assignment can be revoked, which the next decision reflects at once.
+Each of these is enforced and proven by an integration test against a real PostgreSQL instance, not asserted in prose.
 
-There is no login, OAuth, SSO, token issuance, or UI anywhere in the project, in any phase. A subject arrives already resolved from the outside as an identifier.
+## The flow, end to end
 
-## Stack
+Provision roles and permissions per tenant → ask `POST /v1/decisions` → get back `{ allowed, reason, decisionId }`, deterministic and explainable → the decision is written, in the same transaction, as exactly one immutable audit record → revoke an assignment, and the next decision reflects it.
 
-- C# on .NET 10 (LTS), targeting `net10.0`.
-- ASP.NET Core minimal APIs.
-- PostgreSQL with EF Core 10 (Npgsql) for configuration and management data.
-- Raw SQL plus Postgres constraints and triggers for the parts that need strong guarantees, such as the immutable audit log.
-- Native OpenAPI with a Scalar UI.
-- xUnit v3, Shouldly, and Testcontainers for tests.
-- GitHub Actions for CI.
+## What this is, and isn't
 
-Package versions are centralized in `Directory.Packages.props`.
+This is a study project. I built it to go deep on authorization, multi-tenant isolation, and database-enforced guarantees — the same way [Courier](https://github.com/arthuralbefaro/courier) went deep on webhook delivery. It is not a product.
+
+Deliberately out of scope, each a documented decision rather than a gap:
+
+- no authentication, OAuth, or token issuance — Verdict is the PDP, not the PEP;
+- no attribute-based conditions (ABAC) yet — documented as the next step;
+- no cryptographic hash chain on the audit log — the log is append-only and immutable in the database, and the tamper-evidence trade-off is written down honestly rather than overclaimed.
+
+Knowing where to stop was part of the work.
+
+---
 
 ## Architecture
 
