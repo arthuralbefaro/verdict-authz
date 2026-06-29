@@ -48,6 +48,7 @@ if (app.Environment.IsDevelopment())
 app.UseMiddleware<TenantResolutionMiddleware>();
 
 app.MapDecisionEndpoints();
+app.MapAssignmentEndpoints();
 
 app.MapHealthChecks("/health");
 app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = registration => registration.Tags.Contains("live") });
