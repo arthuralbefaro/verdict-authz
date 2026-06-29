@@ -1,8 +1,8 @@
 # Verdict
 
-Multi-tenant authorization service in C#/.NET. It answers one question — "can this subject perform this action on this resource, in this tenant?" — with a deterministic, explainable decision, and records every decision in an append-only, tamper-evident audit log.
+Multi-tenant authorization service in C#/.NET. It answers one question — "can this subject perform this action on this resource, in this tenant?" — with a deterministic, explainable decision, and records every decision in an append-only, immutable audit log.
 
-This is a portfolio project built in phases. The foundation (Phase 0), the RBAC domain with database-enforced multi-tenant isolation (Phase 1), and the deterministic decision engine (Phase 2) are in place. The immutable audit chain comes next — see [Roadmap](#roadmap).
+This is a portfolio project built in phases. The foundation (Phase 0), the RBAC domain with database-enforced multi-tenant isolation (Phase 1), the deterministic decision engine (Phase 2), and the append-only decision audit log (Phase 3) are in place — see [Roadmap](#roadmap).
 
 ## What it is
 
@@ -12,7 +12,7 @@ Authorization is easy to get almost right and hard to make trustworthy. Verdict 
 - Tenant isolation: no query crosses tenants.
 - Determinism: the same input and the same configuration always produce the same decision and the same reason.
 - Default deny.
-- The audit log is immutable: `UPDATE` and `DELETE` are blocked at the database level, and tampering breaks the hash chain.
+- The audit log is append-only and immutable: `UPDATE` and `DELETE` are blocked at the database level.
 - Revocation takes effect on future decisions.
 
 There is no login, OAuth, SSO, token issuance, or UI anywhere in the project, in any phase. A subject arrives already resolved from the outside as an identifier.
@@ -22,7 +22,7 @@ There is no login, OAuth, SSO, token issuance, or UI anywhere in the project, in
 - C# on .NET 10 (LTS), targeting `net10.0`.
 - ASP.NET Core minimal APIs.
 - PostgreSQL with EF Core 10 (Npgsql) for configuration and management data.
-- Raw SQL plus Postgres constraints and triggers for the parts that need strong guarantees — the audit log, in a later phase.
+- Raw SQL plus Postgres constraints and triggers for the parts that need strong guarantees, such as the immutable audit log.
 - Native OpenAPI with a Scalar UI.
 - xUnit v3, Shouldly, and Testcontainers for tests.
 - GitHub Actions for CI.
@@ -59,7 +59,7 @@ What makes it modular rather than merely organized:
 
 The readiness check shows the seam at work. It aggregates `IReadinessProbe` implementations exposed by modules, so the host can report that the Tenancy database is reachable without ever seeing that module's `DbContext`.
 
-EF Core owns the configuration and management data. The audit log, when it arrives, will be built on raw SQL with database-enforced immutability rather than EF. That split is deliberate, and showing it is part of the point.
+EF Core owns the configuration and management data. The audit log's immutability is built on raw SQL and Postgres ownership rather than EF. That split is deliberate, and showing it is part of the point.
 
 ### Layout
 
@@ -70,7 +70,7 @@ src/
   Verdict.Modules.Tenancy   Tenant, DbContext, migration
   Verdict.Modules.AccessModel   roles, permissions, assignments; tenant isolation
   Verdict.Modules.Decision      deterministic, explainable decision engine
-  Verdict.Modules.Audit         skeleton (immutable audit log later)
+  Verdict.Modules.Audit         append-only, immutable decision audit log
 tests/
   Verdict.UnitTests
   Verdict.IntegrationTests  Testcontainers against a real Postgres
@@ -103,7 +103,17 @@ Explainability: every decision, allow or deny, carries a reason from a closed en
 
 The precedence is total: a matching permission allows; otherwise the absence of any assignment is reported before the absence of a matching permission. Default deny is the fallthrough — anything not explicitly allowed is denied.
 
-The endpoint is `POST /v1/decisions`. The tenant comes only from the `X-Tenant-Id` header (a missing or invalid tenant is a 400, never an allow); the body carries `subject`, `action`, `resourceType`, and an optional `resourceId` reserved for Phase 4 and unused in the decision. The response is `{ allowed, reason, decisionId, decidedAt }` — deliberately the shape of the future audit record, so that persisting it and chaining a hash is Phase 3's job.
+The endpoint is `POST /v1/decisions`. The tenant comes only from the `X-Tenant-Id` header (a missing or invalid tenant is a 400, never an allow); the body carries `subject`, `action`, `resourceType`, and an optional `resourceId` reserved for Phase 4 and unused in the decision. The response is `{ allowed, reason, decisionId, decidedAt }` — the same shape that is persisted as the audit record.
+
+## Audit log
+
+Every decision is written to an append-only log in the same unit of work that produces it: the decision is only emitted if its record commits, so "one decision, exactly one record" is an invariant rather than an intention. The record holds what the decision was — tenant, subject, action, resource type, allowed, reason, decision id, and timestamp — the same shape the endpoint returns.
+
+Immutability is enforced in the database, not trusted to the application. The audit table is owned by a privileged bootstrap role; the application connects as `verdict_app`, which is granted only `INSERT` and `SELECT`, and a `BEFORE UPDATE OR DELETE` trigger raises on any mutation. Because `verdict_app` does not own the table, it cannot drop the trigger or grant itself more — the application role is genuinely held to append-only. The same row-level security as the other modules keeps one tenant's records invisible to another.
+
+What this gives you: a tenant cannot modify or delete its audit history through the application or its database role. What it does not give you: detection of tampering by a principal with privileged, direct database access — a superuser, a DBA, a compromised dump. So this is deliberately called append-only and immutable, never tamper-evident.
+
+A per-tenant hash chain is the documented next step: each record would carry the hash of the previous one, so altering or removing a record would break the chain and make tampering detectable even against privileged access. It is left out on purpose, because it has a real cost. Record N depends on record N−1, so the appends for a tenant must be serialized — a per-tenant advisory lock or a serializable transaction — which puts a serialization point on the decision hot path that today has none. The trade is tamper evidence in exchange for per-tenant write contention; the record already carries everything such a chain would need.
 
 ## Running locally
 
@@ -129,11 +139,11 @@ The connection string is under `ConnectionStrings:Verdict` in `src/Verdict.Api/a
 dotnet test
 ```
 
-Unit tests cover pure domain primitives and the decision core. Integration tests start a throwaway PostgreSQL with Testcontainers, apply the migrations, round-trip a tenant, exercise `/health` end to end through the real host with `WebApplicationFactory`, prove tenant isolation adversarially, and drive the decision endpoint — including determinism across repeated calls and tenant isolation when a single pooled connection is reused. They depend only on a running Docker daemon, not on `docker compose`.
+Unit tests cover pure domain primitives, the decision core, and the decision-to-record mapping. Integration tests start a throwaway PostgreSQL with Testcontainers, apply the migrations, round-trip a tenant, exercise `/health` end to end through the real host with `WebApplicationFactory`, prove tenant isolation adversarially, drive the decision endpoint (determinism across repeated calls, isolation when a single pooled connection is reused), and prove the audit guarantees against a real database — one record per decision, and `UPDATE`/`DELETE` rejected under the application role. They depend only on a running Docker daemon, not on `docker compose`.
 
 ## Database and migrations
 
-Each module owns its EF Core migrations and a dedicated Postgres schema (`tenancy`, `access_model`). The AccessModel migration also enables row-level security and creates the per-table isolation policies in raw SQL. A design-time factory lets the EF tools build a module's model without booting the host:
+Most modules own their EF Core migrations and a dedicated Postgres schema (`tenancy`, `access_model`). The AccessModel migration also enables row-level security and creates the per-table isolation policies in raw SQL. The `audit` schema is the exception: its table must be owned by a role other than the application's, so it is created by the database init script rather than an EF migration. A design-time factory lets the EF tools build a module's model without booting the host:
 
 ```
 dotnet tool restore
@@ -150,8 +160,8 @@ Built in phases, and meant to stop at a publishable point once RBAC and the immu
 - Phase 0 — Foundation (done): modular skeleton, Postgres and the first migration, health and OpenAPI, a Testcontainers integration test, CI.
 - Phase 1 — Tenancy and RBAC domain (done): roles, permissions, and assignments, with tenant isolation enforced in depth and backstopped by Postgres row-level security.
 - Phase 2 — Decision engine (done): deterministic, explainable allow/deny behind `POST /v1/decisions`, default deny, a closed set of reason codes.
-- Phase 3 — Append-only, hash-chained audit log with database-enforced immutability; decision and record written together (current).
-- Phase 4 — A fixed, typed set of ABAC conditions (no DSL) and revocation.
+- Phase 3 — Decision audit (done): every decision persisted as an append-only record in the same unit of work, with `UPDATE`/`DELETE` blocked in the database. A per-tenant hash chain for tamper evidence is a documented next step, deliberately not built.
+- Phase 4 — A fixed, typed set of ABAC conditions (no DSL) and revocation (current).
 - Phase 5 — Test hardening and a written case study.
 
-The intended publication point is the end of Phase 3. ABAC is an optional extension, not a requirement, and not a place to grow a policy language.
+The publication point is around here: RBAC, deterministic explainable decisions, and an append-only audited log are real and proven. ABAC is an optional extension, not a requirement, and not a place to grow a policy language.
