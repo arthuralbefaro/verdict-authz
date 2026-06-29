@@ -2,7 +2,7 @@
 
 Multi-tenant authorization service in C#/.NET. It answers one question — "can this subject perform this action on this resource, in this tenant?" — with a deterministic, explainable decision, and records every decision in an append-only, immutable audit log.
 
-This is a portfolio project built in phases. The foundation (Phase 0), the RBAC domain with database-enforced multi-tenant isolation (Phase 1), the deterministic decision engine (Phase 2), and the append-only decision audit log (Phase 3) are in place — see [Roadmap](#roadmap).
+This is a portfolio project built in phases, now at its intended publication point. The foundation (Phase 0), the RBAC domain with database-enforced multi-tenant isolation (Phase 1), the deterministic decision engine (Phase 2), the append-only audit log (Phase 3), and revocation (Phase 4) are all in place. ABAC is a documented, optional extension — see [Roadmap](#roadmap).
 
 ## What it is
 
@@ -14,6 +14,8 @@ Authorization is easy to get almost right and hard to make trustworthy. Verdict 
 - Default deny.
 - The audit log is append-only and immutable: `UPDATE` and `DELETE` are blocked at the database level.
 - Revocation takes effect on future decisions.
+
+Together these close the RBAC lifecycle: a tenant's roles, permissions, and assignments define access; a request is decided against them and recorded; and an assignment can be revoked, which the next decision reflects at once.
 
 There is no login, OAuth, SSO, token issuance, or UI anywhere in the project, in any phase. A subject arrives already resolved from the outside as an identifier.
 
@@ -103,7 +105,7 @@ Explainability: every decision, allow or deny, carries a reason from a closed en
 
 The precedence is total: a matching permission allows; otherwise the absence of any assignment is reported before the absence of a matching permission. Default deny is the fallthrough — anything not explicitly allowed is denied.
 
-The endpoint is `POST /v1/decisions`. The tenant comes only from the `X-Tenant-Id` header (a missing or invalid tenant is a 400, never an allow); the body carries `subject`, `action`, `resourceType`, and an optional `resourceId` reserved for Phase 4 and unused in the decision. The response is `{ allowed, reason, decisionId, decidedAt }` — the same shape that is persisted as the audit record.
+The endpoint is `POST /v1/decisions`. The tenant comes only from the `X-Tenant-Id` header (a missing or invalid tenant is a 400, never an allow); the body carries `subject`, `action`, `resourceType`, and an optional `resourceId` reserved for the optional ABAC extension and unused in the decision today. The response is `{ allowed, reason, decisionId, decidedAt }` — the same shape that is persisted as the audit record.
 
 ## Audit log
 
@@ -114,6 +116,14 @@ Immutability is enforced in the database, not trusted to the application. The au
 What this gives you: a tenant cannot modify or delete its audit history through the application or its database role. What it does not give you: detection of tampering by a principal with privileged, direct database access — a superuser, a DBA, a compromised dump. So this is deliberately called append-only and immutable, never tamper-evident.
 
 A per-tenant hash chain is the documented next step: each record would carry the hash of the previous one, so altering or removing a record would break the chain and make tampering detectable even against privileged access. It is left out on purpose, because it has a real cost. Record N depends on record N−1, so the appends for a tenant must be serialized — a per-tenant advisory lock or a serializable transaction — which puts a serialization point on the decision hot path that today has none. The trade is tamper evidence in exchange for per-tenant write contention; the record already carries everything such a chain would need.
+
+## Revocation
+
+Revoking a subject's role is a tenant-scoped write, not a privileged shortcut: `DELETE /v1/subjects/{subjectId}/roles/{roleId}` removes the assignment as `verdict_app`, under the same `X-Tenant-Id` and row-level security as everything else. A tenant cannot revoke another tenant's assignment — its `DELETE` simply matches no rows — and the integration tests prove that through raw SQL as well as the endpoint.
+
+It is idempotent: revoking an assignment that does not exist, or one that belongs to another tenant and is invisible, returns `204 No Content`, because the postcondition is the same either way and a security operation should be safe to retry.
+
+Because the engine reads the subject's access from the database on every call, with nothing cached, a revocation takes effect on the very next decision. The lifecycle test runs the whole loop against a real database: a request is allowed, the granting assignment is revoked, the same request is then denied with `DeniedNoAssignment`, and the audit log holds both decisions as two distinct immutable records — the access change is visible over time, which is the point of auditing it.
 
 ## Running locally
 
@@ -130,6 +140,7 @@ In Development the host applies migrations on startup. Once it is running:
 - OpenAPI document: http://localhost:5080/openapi/v1.json
 - Health: http://localhost:5080/health, plus `/health/live` and `/health/ready`
 - Decisions: `POST http://localhost:5080/v1/decisions` with an `X-Tenant-Id` header
+- Revocation: `DELETE http://localhost:5080/v1/subjects/{subjectId}/roles/{roleId}` with an `X-Tenant-Id` header
 
 The connection string is under `ConnectionStrings:Verdict` in `src/Verdict.Api/appsettings.json` and can be overridden with the `ConnectionStrings__Verdict` environment variable. `docker compose` provisions the non-superuser `verdict_app` role through an init script, and the app connects as that role so row-level security applies.
 
@@ -139,7 +150,7 @@ The connection string is under `ConnectionStrings:Verdict` in `src/Verdict.Api/a
 dotnet test
 ```
 
-Unit tests cover pure domain primitives, the decision core, and the decision-to-record mapping. Integration tests start a throwaway PostgreSQL with Testcontainers, apply the migrations, round-trip a tenant, exercise `/health` end to end through the real host with `WebApplicationFactory`, prove tenant isolation adversarially, drive the decision endpoint (determinism across repeated calls, isolation when a single pooled connection is reused), and prove the audit guarantees against a real database — one record per decision, and `UPDATE`/`DELETE` rejected under the application role. They depend only on a running Docker daemon, not on `docker compose`.
+Unit tests cover pure domain primitives, the decision core, and the decision-to-record mapping. Integration tests start a throwaway PostgreSQL with Testcontainers, apply the migrations, round-trip a tenant, exercise `/health` end to end through the real host with `WebApplicationFactory`, prove tenant isolation adversarially, drive the decision endpoint (determinism across repeated calls, isolation when a single pooled connection is reused), prove the audit guarantees against a real database (one record per decision, `UPDATE`/`DELETE` rejected under the application role), and run the revocation lifecycle (allow, revoke, deny on the next call, with both decisions audited) including its cross-tenant isolation. They depend only on a running Docker daemon, not on `docker compose`.
 
 ## Database and migrations
 
@@ -153,15 +164,23 @@ dotnet ef migrations add <Name> \
   --output-dir Persistence/Migrations
 ```
 
+## Scope and non-goals
+
+In access-control terms, Verdict is a PDP — a policy decision point. A caller (a PEP, the point that actually intercepts and enforces requests) presents subject, action, resource, and tenant; Verdict returns an explainable allow or deny and records it. Building a PEP is out of scope by design.
+
+Three things are deliberately absent, each a decision rather than a gap:
+
+- No ABAC. Decisions are pure RBAC today. A fixed, typed set of attribute conditions — read from request attributes, with no DSL and no policy language — is the optional next step; the `resourceId` already carried on a request is the seam for it.
+- No hash chain. The audit log is append-only and immutable, not tamper-evident. Making it tamper-evident against privileged access is a documented next step with a real cost (see [Audit log](#audit-log)).
+- No authentication. There is no login, token issuance, or user management. A subject arrives already resolved from outside; Verdict is the decision point, not the identity provider.
+
 ## Roadmap
 
-Built in phases, and meant to stop at a publishable point once RBAC and the immutable audit chain are real and proven.
+Built in phases. Phase 4 is the intended publication point: the RBAC lifecycle and an append-only audited log are real and proven.
 
 - Phase 0 — Foundation (done): modular skeleton, Postgres and the first migration, health and OpenAPI, a Testcontainers integration test, CI.
 - Phase 1 — Tenancy and RBAC domain (done): roles, permissions, and assignments, with tenant isolation enforced in depth and backstopped by Postgres row-level security.
 - Phase 2 — Decision engine (done): deterministic, explainable allow/deny behind `POST /v1/decisions`, default deny, a closed set of reason codes.
 - Phase 3 — Decision audit (done): every decision persisted as an append-only record in the same unit of work, with `UPDATE`/`DELETE` blocked in the database. A per-tenant hash chain for tamper evidence is a documented next step, deliberately not built.
-- Phase 4 — A fixed, typed set of ABAC conditions (no DSL) and revocation (current).
-- Phase 5 — Test hardening and a written case study.
-
-The publication point is around here: RBAC, deterministic explainable decisions, and an append-only audited log are real and proven. ABAC is an optional extension, not a requirement, and not a place to grow a policy language.
+- Phase 4 — Revocation (done): removing an assignment, tenant-scoped and enforced by row-level security, takes effect on the next decision.
+- Phase 5 — ABAC (optional): a fixed, typed set of attribute conditions evaluated from request attributes, with no DSL and no policy language. A documented extension, not a requirement.
